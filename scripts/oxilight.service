@@ -1,6 +1,7 @@
 [Unit]
 Description=Oxilight - Rust-based light control
-After=network.target
+After=network-online.target mosquitto.service
+Wants=mosquitto.service
 
 [Service]
 Type=notify
@@ -10,7 +11,7 @@ User=oxilight
 Group=oxilight
 
 Restart=on-failure
-RestartSec=100ms
+RestartSec=500ms
 RestartMaxDelaySec=5min
 RestartSteps=10
 
