@@ -146,9 +146,13 @@ impl Oxilight {
             systemd::notify_ready()?;
             println!("Listening...");
 
-            let mut stop_signal = signal(SignalKind::terminate())?;
+            let mut sigterm = signal(SignalKind::terminate())?;
+            let mut sigint = signal(SignalKind::interrupt())?;
 
-            stop_signal.recv().await;
+            tokio::select! {
+                _ = sigterm.recv() => {},
+                _ = sigint.recv() => {},
+            }
             stop_requested.store(true, std::sync::atomic::Ordering::SeqCst);
             println!("Shutting down...");
             subscribe_client.publish(subscribe_lwt.topic, subscribe_lwt.qos, subscribe_lwt.retain, subscribe_lwt.message).await?;

@@ -116,6 +116,11 @@ impl TryFrom<FileConfig> for Config {
             }
         }
 
+        for target in targets.values() {
+            if target.scenes.is_empty() {
+                return Err(format!("target {} has no scenes", target.lights))
+            }
+        }
 
         Ok(Config{
             mqtt: file_config.mqtt,

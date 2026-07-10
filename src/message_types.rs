@@ -11,7 +11,7 @@ pub enum LightStateEnum {
 
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct LightMessage {
-    pub brightness: u8,
+    pub brightness: Option<u8>,
     pub state: LightStateEnum,
 }
 
