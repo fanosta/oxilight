@@ -35,7 +35,7 @@ pub enum HandleMessageError {
 
     #[error("Sending failed")]
     SendError(#[from] ClientError),
-} 
+}
 
 #[derive(Error, Debug)]
 pub enum RunError {
@@ -90,8 +90,12 @@ impl Oxilight {
         let payload = str::from_utf8(&p.payload)?;
         // println!("{}: {}", topic, payload);
 
-        if topic == self.config.mqtt.initial_scene_idx_topix {
+        if topic == self.config.mqtt.initial_scene_idx_topic {
             self.light_manager.set_initial_scene_idx(serde_json::from_str(payload)?).await;
+        }
+
+        if topic == self.config.groups_topic() {
+            self.light_manager.handle_groups_message(serde_json::from_str(payload)?).await;
         }
 
         if self.config.all_light_topics.contains(&topic) {
@@ -110,8 +114,11 @@ impl Oxilight {
         }
 
         if let Some(config) = self.config.tap_dials.get(&topic) {
-            let tap_dial_message: HueTapDialMessage = serde_json::from_str(payload)?;
-            self.light_manager.handle_hue_tap_dial_message(&config, tap_dial_message).await?;
+            let tap_dial_message = serde_json::from_str::<HueTapDialMessage>(payload);
+            // ignore errors, as there are some variants of the message we don't need to cover
+            if let Ok(msg) = tap_dial_message {
+                self.light_manager.handle_hue_tap_dial_message(&config, msg).await?;
+            }
         }
 
         Ok(())
@@ -125,7 +132,8 @@ impl Oxilight {
             .chain(self.config.buttons.keys())
             .chain(self.config.dimmers.keys())
             .chain(self.config.tap_dials.keys())
-            .chain(std::iter::once(&self.config.mqtt.initial_scene_idx_topix))
+            .chain(std::iter::once(&self.config.mqtt.initial_scene_idx_topic))
+            .chain(std::iter::once(&self.config.groups_topic()))
             .map(|topic| SubscribeFilter::new(topic.clone(), QoS::AtLeastOnce))
             .collect();
         let subscribe_config = self.config.clone();

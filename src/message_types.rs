@@ -16,6 +16,19 @@ pub struct LightMessage {
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
+pub struct GroupMember {
+    pub endpoint: u8,
+    pub ieee_address: String,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Group {
+    pub friendly_name: String,
+    pub id: u16,
+    pub members: Vec<GroupMember>,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonEvent {
     Press,
@@ -78,7 +91,7 @@ pub enum HueTapDialRotationType {
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct HueButtonMessage {
     pub action: HueButtonAction,
-} 
+}
 
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct HueDimmerMessage {

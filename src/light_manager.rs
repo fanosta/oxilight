@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use rumqttc::{AsyncClient, ClientError, QoS};
 use serde_json::json;
 
-use crate::message_types::{ButtonEvent, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, LightMessage, LightStateEnum};
+use crate::message_types::{ButtonEvent, Group, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, LightMessage, LightStateEnum};
 use crate::config::{ButtonConfig, Config, DimmerConfig, SceneId, TapDialConfig, TargetConfig};
 
 
@@ -13,6 +13,7 @@ pub struct LightManager {
     client: AsyncClient,
     config: Rc<Config>,
     light_states: HashMap<String, LightState>,
+    groups: HashMap<String, Group>,
     initial_scene_idx: usize,
 }
 
@@ -37,6 +38,7 @@ impl LightManager {
             client,
             config,
             light_states: HashMap::new(),
+            groups: HashMap::new(),
             initial_scene_idx: 1,
         }
     }
@@ -136,6 +138,13 @@ impl LightManager {
         self.initial_scene_idx = idx;
     }
 
+    pub async fn handle_groups_message(&mut self, groups: Vec<Group>) {
+        self.groups = groups.into_iter()
+            .map(|g| {(g.friendly_name.clone(), g)})
+            .collect();
+        println!("discovered {} groups", self.groups.len())
+    }
+
     pub async fn handle_hue_button_message(&mut self, config: &ButtonConfig, msg: HueButtonMessage) -> Result<(), ClientError> {
         println!("{}: {msg:?}", config.name);
         Ok(())
@@ -144,27 +153,28 @@ impl LightManager {
     pub async fn handle_hue_dimmer_message(&mut self, config: &DimmerConfig, msg: HueDimmerMessage) -> Result<(), ClientError> {
         println!("{}: {msg:?}", config.name);
 
+        let app_config = self.config.clone();
         match (msg.action.button, msg.action.event) {
             (HueDimmerButton::On, ButtonEvent::Press) => {
-                self.cycle_scene(&config.main_target).await?;
+                self.cycle_scene(app_config.get_target(&config.main_target)).await?;
             },
             (HueDimmerButton::Off, ButtonEvent::Press) => {
                 if let Some(target) = config.secondary_target.as_ref() {
-                    self.cycle_scene(target).await?;
+                    self.cycle_scene(app_config.get_target(target)).await?;
                 } else {
-                    self.turn_off(&config.main_target).await?;
+                    self.turn_off(app_config.get_target(&config.main_target)).await?;
                 }
             },
             (HueDimmerButton::Up, ButtonEvent::Press) => {
-                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target.lights);
+                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target);
                 self.publish_for_light_name(target_light, &json!({"brightness_move": 150}).to_string()).await?;
             },
             (HueDimmerButton::Down, ButtonEvent::Press) => {
-                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target.lights);
+                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target);
                 self.publish_for_light_name(target_light, &json!({"brightness_move": -150}).to_string()).await?;
             },
             (HueDimmerButton::Up|HueDimmerButton::Down, ButtonEvent::Release|ButtonEvent::PressRelease|ButtonEvent::HoldRelease) => {
-                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target.lights);
+                let target_light = config.dimmer_lights.as_ref().unwrap_or(&config.main_target);
                 self.publish_for_light_name(target_light, &json!({"brightness_move": 0}).to_string()).await?;
             },
             _ => {},
@@ -176,15 +186,18 @@ impl LightManager {
         match msg {
             HueTapDialMessage::ButtonMessage{action} => {
                 println!("{}: {action:?}", config.name);
-                let target = match action.button{
+                let target_name = match action.button{
                     HueTapDialButton::Button1 => &config.target_1,
                     HueTapDialButton::Button2 => &config.target_2,
                     HueTapDialButton::Button3 => &config.target_3,
                     HueTapDialButton::Button4 => &config.target_4,
                 };
 
+                let app_config = self.config.clone();
+                let target_cfg = app_config.get_target(target_name);
+
                 if action.event == ButtonEvent::Press {
-                    self.cycle_scene(&target).await?;
+                    self.cycle_scene(&target_cfg).await?;
                 }
                 Ok(())
             }

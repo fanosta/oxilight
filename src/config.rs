@@ -17,23 +17,23 @@ pub struct TargetConfig {
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct ButtonConfig {
     pub name: String,
-    pub target: TargetConfig,
+    pub target: String,
 }
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct DimmerConfig {
     pub name: String,
-    pub main_target: TargetConfig,
-    pub secondary_target: Option<TargetConfig>,
+    pub main_target: String,
+    pub secondary_target: Option<String>,
     pub dimmer_lights: Option<String>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct TapDialConfig {
     pub name: String,
     pub dimmer_lights: String,
-    pub target_1: TargetConfig,
-    pub target_2: TargetConfig,
-    pub target_3: TargetConfig,
-    pub target_4: TargetConfig,
+    pub target_1: String,
+    pub target_2: String,
+    pub target_3: String,
+    pub target_4: String,
 }
 
 fn default_init_scene_topic() -> String {
@@ -54,21 +54,23 @@ pub struct MqttConfig {
   pub home_assistant_state_topic: String,
 
   #[serde(default = "default_init_scene_topic")]
-  pub initial_scene_idx_topix: String,
+  pub initial_scene_idx_topic: String,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
 struct FileConfig {
     pub mqtt: MqttConfig,
+    pub targets: Vec<TargetConfig>,
     pub buttons: Vec<ButtonConfig>,
     pub dimmers: Vec<DimmerConfig>,
     pub tap_dials: Vec<TapDialConfig>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
-#[serde(from = "FileConfig")]
+#[serde(try_from = "FileConfig")]
 pub struct Config {
     pub mqtt: MqttConfig,
+    pub targets: HashMap<String, TargetConfig>,
     pub all_light_topics: HashSet<String>,
     pub buttons: HashMap<String, ButtonConfig>,
     pub dimmers: HashMap<String, DimmerConfig>,
@@ -91,41 +93,38 @@ pub fn load_confg() -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-impl From<FileConfig> for Config {
-    fn from(file_config: FileConfig) -> Config {
-        let mut lights = HashSet::new();
+impl TryFrom<FileConfig> for Config {
+    type Error = String;
+    fn try_from(file_config: FileConfig) -> Result<Config, String> {
+        let prefix = file_config.mqtt.zigbee2mqtt_topic_prefix.clone();
+        let targets: HashMap<String, TargetConfig> = file_config.targets.into_iter().map(|t| {(t.lights.clone(), t)}).collect();
+        let light_topics = targets.values().map(|l| {format!("{prefix}/{}", l.lights)}).collect();
+        let buttons: HashMap<String, ButtonConfig> = file_config.buttons.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
+        let dimmers: HashMap<String, DimmerConfig> = file_config.dimmers.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
+        let tap_dials: HashMap<String, TapDialConfig> = file_config.tap_dials.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
 
-        for button in file_config.buttons.iter() {
-            lights.insert(button.target.lights.clone());
-        }
+        let used_targets: Vec<String> = buttons.values().map(|b| {b.target.clone()})
+            .chain(dimmers.values().flat_map(|d| {
+                std::iter::once(d.main_target.clone()).chain(d.secondary_target.clone())
+            }))
+            .chain(tap_dials.values().flat_map(|td| {[td.target_1.clone(), td.target_2.clone(), td.target_3.clone(), td.target_4.clone()]}))
+            .collect();
 
-        for dimmer in file_config.dimmers.iter() {
-            lights.insert(dimmer.main_target.lights.clone());
-            if let Some(secondary_target) = &dimmer.secondary_target {
-                lights.insert(secondary_target.lights.clone());
+        for target in used_targets {
+            if !targets.contains_key(&target) {
+                return Err(format!("unknown target: {}", target))
             }
         }
 
-        for tap_dial in file_config.tap_dials.iter() {
-            lights.insert(tap_dial.target_1.lights.clone());
-            lights.insert(tap_dial.target_2.lights.clone());
-            lights.insert(tap_dial.target_3.lights.clone());
-            lights.insert(tap_dial.target_4.lights.clone());
-        }
 
-        let prefix = file_config.mqtt.zigbee2mqtt_topic_prefix.clone();
-        let lights = lights.into_iter().map(|l| {format!("{prefix}/{l}")}).collect();
-        let buttons = file_config.buttons.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
-        let dimmers = file_config.dimmers.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
-        let tap_dials = file_config.tap_dials.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
-
-        Config{
+        Ok(Config{
             mqtt: file_config.mqtt,
-            all_light_topics: lights,
+            all_light_topics: light_topics,
+            targets: targets,
             buttons: buttons,
             dimmers: dimmers,
             tap_dials: tap_dials,
-        }
+        })
     }
 }
 
@@ -138,10 +137,20 @@ impl Config {
         // let topic = format!("{prefix}/binary_sensor/{}/state", Config::SENSOR_NAME);
         // topic
     }
-    
+
     pub fn discovery_topic(&self) -> String {
         let prefix = &self.mqtt.home_assistant_discovery_prefix;
         let topic = format!("{prefix}/binary_sensor/{}/config", Config::SENSOR_NAME);
         topic
+    }
+
+    pub fn groups_topic(&self) -> String {
+        let prefix = &self.mqtt.zigbee2mqtt_topic_prefix;
+        let topic = format!("{prefix}/bridge/groups");
+        topic
+    }
+
+    pub fn get_target(&self, target_name: &str) -> &TargetConfig {
+        self.targets.get(target_name).expect("unknown target")
     }
 }
