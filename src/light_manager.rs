@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use rumqttc::{AsyncClient, ClientError, QoS};
 use serde_json::json;
 
-use crate::message_types::{ButtonEvent, Group, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, LightMessage, LightStateEnum};
-use crate::config::{ButtonConfig, Config, DimmerConfig, SceneId, TapDialConfig, TargetConfig};
+use crate::message_types::{ButtonEvent, Group, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, HueWallSwitchModuleButton, HueWallSwitchModuleMessage, LightMessage, LightStateEnum};
+use crate::config::{ButtonConfig, Config, DimmerConfig, SceneId, TapDialConfig, TargetConfig, WallSwitchModuleConfig};
 
 
 pub struct LightManager {
@@ -150,15 +150,33 @@ impl LightManager {
         Ok(())
     }
 
+    pub async fn handle_hue_wall_switch_module_message(&mut self, config: &WallSwitchModuleConfig, msg: HueWallSwitchModuleMessage) -> Result<(), ClientError> {
+        println!("wall switch {}: {msg:?}", config.name);
+        let target = match msg.action.button {
+            HueWallSwitchModuleButton::Left => &config.target_left,
+            HueWallSwitchModuleButton::Right => &config.target_right,
+        };
+
+        let action_event = if config.eager { ButtonEvent::Press } else { ButtonEvent::PressRelease };
+        if let Some(target) = target && msg.action.event == action_event {
+            let app_config = self.config.clone();
+            let target_config = app_config.get_target(&target);
+            self.cycle_scene(target_config).await?;
+        }
+
+        Ok(())
+    }
+
     pub async fn handle_hue_dimmer_message(&mut self, config: &DimmerConfig, msg: HueDimmerMessage) -> Result<(), ClientError> {
         println!("{}: {msg:?}", config.name);
 
         let app_config = self.config.clone();
+        let action_event = if config.eager { ButtonEvent::Press } else { ButtonEvent::PressRelease };
         match (msg.action.button, msg.action.event) {
-            (HueDimmerButton::On, ButtonEvent::Press) => {
+            (HueDimmerButton::On, event) if event == action_event => {
                 self.cycle_scene(app_config.get_target(&config.main_target)).await?;
             },
-            (HueDimmerButton::Off, ButtonEvent::Press) => {
+            (HueDimmerButton::Off, event) if event == action_event => {
                 if let Some(target) = config.secondary_target.as_ref() {
                     self.cycle_scene(app_config.get_target(target)).await?;
                 } else {
@@ -196,7 +214,8 @@ impl LightManager {
                 let app_config = self.config.clone();
                 let target_cfg = app_config.get_target(target_name);
 
-                if action.event == ButtonEvent::Press {
+                let action_event = if config.eager { ButtonEvent::Press } else { ButtonEvent::PressRelease };
+                if action.event == action_event {
                     self.cycle_scene(&target_cfg).await?;
                 }
                 Ok(())

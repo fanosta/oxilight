@@ -17,11 +17,23 @@ pub struct TargetConfig {
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct ButtonConfig {
     pub name: String,
+    #[serde(default = "default_true")]
+    pub eager: bool,
     pub target: String,
+}
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct WallSwitchModuleConfig {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub eager: bool,
+    pub target_left: Option<String>,
+    pub target_right: Option<String>,
 }
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct DimmerConfig {
     pub name: String,
+    #[serde(default = "default_true")]
+    pub eager: bool,
     pub main_target: String,
     pub secondary_target: Option<String>,
     pub dimmer_lights: Option<String>,
@@ -29,11 +41,17 @@ pub struct DimmerConfig {
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct TapDialConfig {
     pub name: String,
+    #[serde(default = "default_true")]
+    pub eager: bool,
     pub dimmer_lights: String,
     pub target_1: String,
     pub target_2: String,
     pub target_3: String,
     pub target_4: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_init_scene_topic() -> String {
@@ -62,6 +80,7 @@ struct FileConfig {
     pub mqtt: MqttConfig,
     pub targets: Vec<TargetConfig>,
     pub buttons: Vec<ButtonConfig>,
+    pub wall_switches: Vec<WallSwitchModuleConfig>,
     pub dimmers: Vec<DimmerConfig>,
     pub tap_dials: Vec<TapDialConfig>,
 }
@@ -73,6 +92,7 @@ pub struct Config {
     pub targets: HashMap<String, TargetConfig>,
     pub all_light_topics: HashSet<String>,
     pub buttons: HashMap<String, ButtonConfig>,
+    pub wall_switches: HashMap<String, WallSwitchModuleConfig>,
     pub dimmers: HashMap<String, DimmerConfig>,
     pub tap_dials: HashMap<String, TapDialConfig>,
 }
@@ -100,10 +120,14 @@ impl TryFrom<FileConfig> for Config {
         let targets: HashMap<String, TargetConfig> = file_config.targets.into_iter().map(|t| {(t.lights.clone(), t)}).collect();
         let light_topics = targets.values().map(|l| {format!("{prefix}/{}", l.lights)}).collect();
         let buttons: HashMap<String, ButtonConfig> = file_config.buttons.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
+        let wall_switches: HashMap<String, WallSwitchModuleConfig> = file_config.wall_switches.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
         let dimmers: HashMap<String, DimmerConfig> = file_config.dimmers.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
         let tap_dials: HashMap<String, TapDialConfig> = file_config.tap_dials.into_iter().map(|l| {(format!("{prefix}/{}", l.name), l)}).collect();
 
         let used_targets: Vec<String> = buttons.values().map(|b| {b.target.clone()})
+            .chain(wall_switches.values().flat_map(|ws| {
+                ws.target_left.iter().chain(ws.target_right.iter()).cloned()
+            }))
             .chain(dimmers.values().flat_map(|d| {
                 std::iter::once(d.main_target.clone()).chain(d.secondary_target.clone())
             }))
@@ -127,6 +151,7 @@ impl TryFrom<FileConfig> for Config {
             all_light_topics: light_topics,
             targets: targets,
             buttons: buttons,
+            wall_switches: wall_switches,
             dimmers: dimmers,
             tap_dials: tap_dials,
         })

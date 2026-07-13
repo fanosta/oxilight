@@ -15,7 +15,7 @@ use message_types::LightMessage;
 use ha_discovery::{publish_discovery_msg, publish_online_msg};
 use light_manager::LightManager;
 
-use crate::{config::{Config, ConfigError}, message_types::{HueButtonMessage, HueDimmerMessage, HueTapDialMessage}};
+use crate::{config::{Config, ConfigError}, message_types::{HueButtonMessage, HueDimmerMessage, HueTapDialMessage, HueWallSwitchModuleMessage}};
 
 
 struct Oxilight {
@@ -108,6 +108,11 @@ impl Oxilight {
             self.light_manager.handle_hue_button_message(&config, button_message).await?;
         }
 
+        if let Some(config) = self.config.wall_switches.get(&topic) {
+            let wall_switch_message: HueWallSwitchModuleMessage = serde_json::from_str(payload)?;
+            self.light_manager.handle_hue_wall_switch_module_message(&config, wall_switch_message).await?;
+        }
+
         if let Some(config) = self.config.dimmers.get(&topic) {
             let dimmer_message: HueDimmerMessage = serde_json::from_str(payload)?;
             self.light_manager.handle_hue_dimmer_message(&config, dimmer_message).await?;
@@ -130,6 +135,7 @@ impl Oxilight {
 
         let subscribe_topics: Vec<SubscribeFilter> = self.config.all_light_topics.iter()
             .chain(self.config.buttons.keys())
+            .chain(self.config.wall_switches.keys())
             .chain(self.config.dimmers.keys())
             .chain(self.config.tap_dials.keys())
             .chain(std::iter::once(&self.config.mqtt.initial_scene_idx_topic))

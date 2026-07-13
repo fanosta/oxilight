@@ -39,6 +39,12 @@ pub enum ButtonEvent {
 }
 
 #[derive(Debug, PartialEq)]
+pub enum HueWallSwitchModuleButton {
+    Left,
+    Right,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum HueDimmerButton {
     On,
     Off,
@@ -58,6 +64,13 @@ pub enum HueTapDialButton {
 #[serde(try_from = "&str")]
 pub struct HueButtonAction {
     pub event: ButtonEvent
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(try_from = "&str")]
+pub struct HueWallSwitchModuleAction {
+    pub button: HueWallSwitchModuleButton,
+    pub event: ButtonEvent,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -91,6 +104,11 @@ pub enum HueTapDialRotationType {
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct HueButtonMessage {
     pub action: HueButtonAction,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct HueWallSwitchModuleMessage {
+    pub action: HueWallSwitchModuleAction,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -149,6 +167,24 @@ impl TryFrom<&str> for HueDimmerAction {
         };
 
         Ok(HueDimmerAction {
+            button: button,
+            event: ButtonEvent::try_from(event_str)?,
+        })
+    }
+}
+
+impl TryFrom<&str> for HueWallSwitchModuleAction {
+    type Error = String;
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        let (button_str, event_str) = s.split_once("_").ok_or_else(|| format!("invalid action: {s:?}"))?;
+
+        let button = match button_str {
+            "left" => HueWallSwitchModuleButton::Left,
+            "right" => HueWallSwitchModuleButton::Right,
+            _ => { return Err(format!("invalid button: {button_str:?}")); },
+        };
+
+        Ok(HueWallSwitchModuleAction {
             button: button,
             event: ButtonEvent::try_from(event_str)?,
         })
