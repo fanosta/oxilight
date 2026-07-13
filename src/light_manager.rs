@@ -147,6 +147,14 @@ impl LightManager {
 
     pub async fn handle_hue_button_message(&mut self, config: &ButtonConfig, msg: HueButtonMessage) -> Result<(), ClientError> {
         println!("{}: {msg:?}", config.name);
+
+        let action_event = if config.eager { ButtonEvent::Press } else { ButtonEvent::PressRelease };
+        if msg.action.event == action_event {
+            let app_config = self.config.clone();
+            let target_config = app_config.get_target(&config.target);
+            self.cycle_scene(target_config).await?;
+        }
+
         Ok(())
     }
 
