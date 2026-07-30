@@ -13,7 +13,8 @@ Group=oxilight
 Restart=on-failure
 RestartSec=500ms
 RestartMaxDelaySec=5min
-RestartSteps=10
+RestartSteps=9
+StartLimitIntervalSec=0
 
 CPUSchedulingPolicy=rr
 CPUSchedulingPriority=99
