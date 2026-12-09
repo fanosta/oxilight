@@ -15,7 +15,7 @@ use message_types::LightMessage;
 use ha_discovery::{publish_discovery_msg, publish_online_msg};
 use light_manager::LightManager;
 
-use crate::{config::{Config, ConfigError}, message_types::{HueButtonMessage, HueDimmerMessage, HueTapDialMessage, HueWallSwitchModuleMessage}};
+use crate::{config::{Config, ConfigError}, message_types::{HueButtonMessage, HueDimmerMessage, HueTapDialMessage, HueWallSwitchModuleMessage, LightControlMessage}};
 
 
 struct Oxilight {
@@ -96,6 +96,13 @@ impl Oxilight {
 
         if topic == self.config.groups_topic() {
             self.light_manager.handle_groups_message(serde_json::from_str(payload)?).await;
+        }
+
+        if let Some(light) = topic.strip_prefix(&self.config.control_prefix()) {
+            if let Some(light_cfg) = self.config.targets.get(light) {
+                let light_control_message: LightControlMessage = serde_json::from_str(payload)?;
+                self.light_manager.handle_light_control_message(light_cfg, light_control_message).await?;
+            }
         }
 
         if self.config.all_light_topics.contains(&topic) {

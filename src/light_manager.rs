@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use rumqttc::{AsyncClient, ClientError, QoS};
 use serde_json::json;
+// use tokio::task::JoinError;
 
-use crate::message_types::{ButtonEvent, Group, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, HueWallSwitchModuleButton, HueWallSwitchModuleMessage, LightMessage, LightStateEnum};
+use crate::message_types::{ButtonEvent, Group, HueButtonMessage, HueDimmerButton, HueDimmerMessage, HueTapDialButton, HueTapDialMessage, HueTapDialRotationDirection, HueWallSwitchModuleButton, HueWallSwitchModuleMessage, LightControlMessage, LightMessage, LightStateEnum};
 use crate::config::{ButtonConfig, Config, DimmerConfig, SceneId, TapDialConfig, TargetConfig, WallSwitchModuleConfig};
 
 
@@ -24,12 +25,45 @@ struct SceneActivation{
     timestamp: Instant,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Default)]
 struct LightState {
-    zigbee_topic: String,
+    // zigbee_topic: String,
     is_on: bool,
-
     last_scene: Option<SceneActivation>,
+}
+
+enum LightStateCycleAction {
+    TurnOn { next_scene: SceneId, },
+    CycleScene { next_scene: SceneId, },
+    TurnOff,
+}
+
+
+impl LightState {
+    fn get_next(&self, target: &TargetConfig, default_scene_index: usize) -> LightStateCycleAction {
+        let default_scene_id =  target.scenes.get(default_scene_index)
+                .cloned()
+                .unwrap_or_else(|| target.scenes[0]);
+
+        if !self.is_on {
+            return LightStateCycleAction::TurnOn { next_scene: default_scene_id };
+        }
+
+        if let Some(last_scene) = self.last_scene {
+            if Instant::now() - last_scene.timestamp < Duration::from_millis(1500) {
+                let last_idx = target.scenes.iter().position(|scene_id| *scene_id == last_scene.id);
+                let next_idx = last_idx.map(|idx| (idx + 1) % target.scenes.len());
+                let scene = next_idx
+                    .map(|idx| target.scenes.get(idx).cloned())
+                    .flatten()
+                    .unwrap_or(default_scene_id);
+
+                return LightStateCycleAction::CycleScene { next_scene: scene };
+            }
+        }
+
+        return LightStateCycleAction::TurnOff;
+    }
 }
 
 impl LightManager {
@@ -44,15 +78,8 @@ impl LightManager {
     }
 
     fn update_light_state(&mut self, topic: &str, is_on: bool) {
-        self.light_states.entry(topic.to_string())
-            .and_modify(|state| {
-                state.is_on = is_on;
-            })
-            .or_insert_with(|| LightState {
-                zigbee_topic: topic.to_string(),
-                is_on,
-                last_scene: None,
-            });
+        let state = self.light_states.entry(topic.to_string()).or_default();
+        state.is_on = is_on;
     }
 
     pub fn handle_light_message(&mut self, topic: &str, msg: LightMessage) {
@@ -62,6 +89,11 @@ impl LightManager {
 
     fn topic_for_target(&self, target: &TargetConfig) -> String {
         format!("{}/{}", self.config.mqtt.zigbee2mqtt_topic_prefix, target.lights)
+    }
+
+    fn get_target_state(&mut self, target: &TargetConfig) -> &mut LightState {
+        let topic = self.topic_for_target(target);
+        self.light_states.entry(topic).or_default()
     }
 
     async fn publish_for_light_name(&self, light_name: &str, payload: &str) -> Result<(), ClientError>{
@@ -76,54 +108,23 @@ impl LightManager {
 
 
     async fn activate_scene(&mut self, target: &TargetConfig, scene_id: SceneId) -> Result<(), ClientError> {
-        // println!("{}: activate {scene_id:?}", target.lights);
+        println!("{}: activate {scene_id:?}", target.lights);
         self.publish_for_target(target, &json!({"scene_recall": scene_id}).to_string()).await?;
-        let topic = self.topic_for_target(target);
-        let activation = SceneActivation{id: scene_id, timestamp: Instant::now()};
-        self.light_states.entry(topic.clone())
-            .and_modify(|state| {
-                state.is_on = true;
-                state.last_scene = Some(activation)
-            })
-            .or_insert_with(|| LightState {
-                zigbee_topic: topic,
-                is_on: true,
-                last_scene: Some(activation),
-            });
+        let state = self.get_target_state(target);
+        state.is_on = true;
+        state.last_scene = Some(SceneActivation{id: scene_id, timestamp: Instant::now()});
         Ok(())
     }
 
-    fn default_scene(&self, target: &TargetConfig) -> SceneId {
-        target.scenes.get(self.initial_scene_idx)
-            .cloned()
-            .unwrap_or_else(|| target.scenes[0])
-    }
-
     async fn cycle_scene(&mut self, target: &TargetConfig) -> Result<(), ClientError> {
-        let topic = format!("{}/{}", self.config.mqtt.zigbee2mqtt_topic_prefix, target.lights);
-        let is_on = self.light_states.get(&topic).map_or(false, |s| {s.is_on});
-        let last_scene = self.light_states.get(&topic).map(|s| s.last_scene).flatten();
-
-        if !is_on {
-            self.activate_scene(target, self.default_scene(target)).await?;
-            return Ok(());
+        let initial_scene = self.initial_scene_idx;
+        let light_state = self.get_target_state(target);
+        match light_state.get_next(target, initial_scene){
+            LightStateCycleAction::TurnOn { next_scene } => self.activate_scene(target, next_scene).await?,
+            LightStateCycleAction::CycleScene { next_scene } => self.activate_scene(target, next_scene).await?,
+            LightStateCycleAction::TurnOff => self.turn_off(target).await?,
         }
 
-        if let Some(last_scene) = last_scene {
-            if Instant::now() - last_scene.timestamp < Duration::from_millis(1500) {
-                let last_idx = target.scenes.iter().position(|scene_id| *scene_id == last_scene.id);
-                let next_idx = last_idx.map(|idx| (idx + 1) % target.scenes.len());
-                let scene = next_idx
-                    .map(|idx| target.scenes.get(idx).cloned())
-                    .flatten()
-                    .unwrap_or_else(|| self.default_scene(target));
-
-                self.activate_scene(target, scene).await?;
-                return Ok(());
-            }
-        }
-
-        self.turn_off(target).await?;
         Ok(())
     }
 
@@ -239,5 +240,32 @@ impl LightManager {
                 Ok(())
             }
         }
+    }
+
+    pub(crate) async fn handle_light_control_message(&mut self, target: &TargetConfig, msg: LightControlMessage) -> Result<(), ClientError> {
+        let initial_scene = self.initial_scene_idx;
+        let light_state = self.get_target_state(target);
+        let next = light_state.get_next(target, initial_scene);
+
+        let initial_scene =  target.scenes.get(initial_scene).cloned().unwrap_or_else(|| target.scenes[0]);
+
+
+        use LightControlMessage::{Activate, Toggle, Deactivate};
+        use LightStateCycleAction::{TurnOn, CycleScene, TurnOff};
+        match (msg, next) {
+            (Activate { .. }, TurnOn { .. }) => self.activate_scene(target, initial_scene).await?,
+            (Activate { cycle: true }, CycleScene { next_scene }) => self.activate_scene(target, next_scene).await?,
+            (Activate { cycle: false }, CycleScene { .. }) => self.activate_scene(target, initial_scene).await?,
+            (Activate { .. }, TurnOff) => self.activate_scene(target, initial_scene).await?,
+
+            (Toggle { .. }, TurnOn { .. }) => self.activate_scene(target, initial_scene).await?,
+            (Toggle { cycle: true }, CycleScene { next_scene }) => self.activate_scene(target, next_scene).await?,
+            (Toggle { cycle: false }, CycleScene { .. }) => self.turn_off(target).await?,
+            (Toggle { .. }, TurnOff) => self.turn_off(target).await?,
+
+            (Deactivate {  }, ..) => self.turn_off(target).await?,
+        }
+
+        Ok(())
     }
 }

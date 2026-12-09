@@ -30,6 +30,16 @@ pub struct Group {
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[serde(tag = "action")]
+pub enum LightControlMessage {
+    Activate { #[serde(default)] cycle: bool },
+    Toggle { #[serde(default)] cycle: bool },
+    Deactivate {},
+}
+
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ButtonEvent {
     Press,
     Hold,
